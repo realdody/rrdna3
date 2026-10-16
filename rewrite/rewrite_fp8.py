@@ -31,7 +31,7 @@ import sys
 INLINE_CVT = os.environ.get("F16_INLINE_CVT", "") == "1"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.dirname(HERE)
+REPO = os.path.dirname(os.path.dirname(HERE))
 LDS_WORDS = 4096
 
 MAGIC = 0x50000000
@@ -183,6 +183,7 @@ class Rewriter:
         self.lines = text.split("\n")
         self.need_lut16 = False
         self.need_lut32 = False
+        self.need_cvt_lut = False
         self.entry = []
         first = 1 + max((int(m.group(1)) for l in self.lines for m in re.finditer(r"%(\d+)\s*=", l)), default=0)
         self.em = Emitter(first)
@@ -231,6 +232,16 @@ class Rewriter:
                 f32 = f16_bits_to_f32_bits(em, cvt_fp8_to_f16_bits(em, b))
                 p32 = em.op("getelementptr [256 x i32], [256 x i32] addrspace(3)* @fp8_lut32, i32 0,", f"i32 {b}")
                 em.stmt(f"store i32 {f32}, i32 addrspace(3)* {p32}, align 4")
+        if self.need_cvt_lut and not INLINE_CVT:
+            # byte -> f32 table for the Float8Cvt markers; lane is masked so 64-thread groups
+            # write the same entries redundantly (identical values, deterministic).
+            l32 = em.op("and i32", lane, 31)
+            base32 = em.op("shl i32", l32, 3)
+            for i in range(8):
+                b = base32 if i == 0 else em.op("add i32", base32, i)
+                f32 = f16_bits_to_f32_bits(em, cvt_fp8_to_f16_bits(em, b))
+                p32 = em.op("getelementptr [256 x i32], [256 x i32] addrspace(3)* @fp8_cvt32, i32 0,", f"i32 {b}")
+                em.stmt(f"store i32 {f32}, i32 addrspace(3)* {p32}, align 4")
         em.stmt("call void @dx.op.barrier(i32 80, i32 9)")
         return em.lines[lines_start:]
 
@@ -249,7 +260,9 @@ class Rewriter:
                     self.need_lut32 = True
                 else:
                     self.need_lut16 = True
-        if (self.need_lut16 or self.need_lut32) and not INLINE_CVT:
+            if mv & 0xFF == OP_F8CVT and ((mv >> 8) & 0xFF) == 0:
+                self.need_cvt_lut = True
+        if (self.need_lut16 or self.need_lut32 or self.need_cvt_lut) and not INLINE_CVT:
             self.entry = self.emit_lut_init()
             self.bump("lut_init")
         out = []
@@ -517,7 +530,14 @@ class Rewriter:
         cvtop = imm & 0xFF
         sat = (imm >> 8) & 0xFF
         if cvtop == 0x0 and sat == 0:      # amd_unpack_fp8: byte -> f32
-            fb = f16_bits_to_f32_bits(em, cvt_fp8_to_f16_bits(em, value))
+            if INLINE_CVT:
+                fb = f16_bits_to_f32_bits(em, cvt_fp8_to_f16_bits(em, value))
+            else:
+                # byte -> f32 bits via the 256-entry groupshared table built at entry
+                self.need_cvt_lut = True
+                idx = em.op("and i32", value, 255)
+                p = em.op("getelementptr [256 x i32], [256 x i32] addrspace(3)* @fp8_cvt32, i32 0,", f"i32 {idx}")
+                fb = em.op("load i32,", f"i32 addrspace(3)* {p}, align 4")
             em.assign(result, "or i32", fb, "0")
             self.bump("cvt_unpack")
         elif cvtop == 0x2:                 # amd_pack_sat_fp8: f32 -> byte (sat=1)
@@ -617,6 +637,8 @@ class Rewriter:
             decls.append("@fp8_lut16 = external addrspace(3) global [128 x i32], align 4")
         if self.need_lut32 and not INLINE_CVT:
             decls.append("@fp8_lut32 = external addrspace(3) global [256 x i32], align 4")
+        if self.need_cvt_lut and not INLINE_CVT:
+            decls.append("@fp8_cvt32 = external addrspace(3) global [256 x i32], align 4")
         if decls or attrs:
             for i, l in enumerate(lines):
                 if l.startswith("define"):
@@ -690,7 +712,7 @@ def main():
         print(f"Float8Cvt operations left: {left_cvt}")
     left += left_cvt
     print(f"FP8 operations left: {left}")
-    cmd = [sys.executable, os.path.join(REPO, "tools", "dxilasm.py"), ll_out, dst]
+    cmd = [sys.executable, os.path.join(REPO, "analysis", "dxilasm.py"), ll_out, dst]
     if dxcdll:
         cmd.append(dxcdll)
     r = subprocess.run(cmd, capture_output=True, text=True)
