@@ -1,0 +1,15 @@
+# AMD shader dumps and game binaries are never committed
+*.dll
+*.txt
+*.json
+*.log
+
+# build products
+containers/
+out/
+replacements/
+*.exe
+*.obj
+*.ll
+
+__pycache__/
