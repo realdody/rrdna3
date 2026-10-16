@@ -2,15 +2,15 @@
 
 This is the toolchain that makes AMD's machine-learning **Ray Regeneration** denoiser
 (`amd_fidelityfx_denoiser_dx12.dll`, FidelityFX SDK 2.3 / Ray Regeneration 1.2) run on
-**RDNA3** GPUs (tested on an RX 7800 XT). The shipped DLL contains FP8 wave-matrix shaders
-which the RDNA3 driver refuses to compile (pipeline creation fails / device removed). This
-project rewrites those shaders to **FP16** wave-matrix code with software FP8↔FP16
+**RDNA3** GPUs (tested on an RX 7800 XT). This project rewrites AMD's shaders to **FP16** wave-matrix code with software FP8↔FP16
 conversion, and patches the DLL's FP8 capability gate so the feature arms on RDNA3.
 
-What runs in the DLL: an ML denoiser (`mld_base_v0_wmma_fp8_*`) — à-trous filters, a U-Net
-and tile encoders — plus helper passes that contain no AMD intrinsics and are left untouched.
+## Install process
 
-## Pipeline
+Simply download the DLL from the latest release here https://github.com/realdody/rrdna3/releases and throw it into your game's binary folder, it should ask you to replace the existing DLL.
+
+
+## Instructions for building the DLL yourself
 
 1. **Extract** every DXBC shader container from the DLL:
 
@@ -30,7 +30,7 @@ and tile encoders — plus helper passes that contain no AMD intrinsics and are 
    - the explicit `Float8Cvt` conversion markers → integer FP8↔F16 conversion code,
    - FP8 element fills / copies / lengths retargeted to F16/F32,
 
-   then asks the *real driver compiler* to build each pipeline (`probe/probe_pso.exe`, run
+   then asks the real driver compiler to build each pipeline (`probe/probe_pso.exe`, run
    once first: `probe\build.bat`):
 
    ```
@@ -60,19 +60,8 @@ and tile encoders — plus helper passes that contain no AMD intrinsics and are 
 - Windows, an RDNA3 AMD GPU with a recent driver, Python 3.
 - Visual Studio with C++ build tools (for the probes) and the Windows SDK `dxc.exe`
   (`DXC` env var overrides the default path).
-- A legally obtained copy of the denoiser DLL — **no AMD or game binaries are distributed
-  here**.
+- A  copy of AMD's Ray Regeneration 1.2 DLL.
 
 ## Testing
 
-Ray Regeneration 1.2 ships in FFX SDK 2.3 and (at the time of writing) is exposed by
-Crimson Desert. Swap the patched DLL in as `amd_fidelityfx_denoiser_dx12.dll` (keep the
-original backed up). Notes:
-
-- The first launch compiles the rewritten pipelines with the driver — expect several minutes
-  of compile the first time; afterwards the driver caches them (later launches are quick).
-- Single-player games only.
-- On an RX 7800 XT the game's own denoiser ran ~69 fps and Ray Regeneration ~28 fps; the ML
-  pass trades frame rate for sharper shadows and better AO/GI, and, as on other vendors'
-  hardware in this title, leaves some grain in very dark areas — that is the technology's
-  trade-off, not specific to RDNA3.
+Tested in Crimson Desert on a 7800XT.
