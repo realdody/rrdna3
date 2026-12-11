@@ -13,3 +13,21 @@ replacements/
 *.ll
 
 __pycache__/
+
+# frame-generation port: generated / downloaded artifacts
+fg/ll/
+fg/tmp/
+fg/dist/
+fg/ags/
+fg/ffxapi/
+fg/tests/build/
+*.dxil
+*.ppm
+*.png
+fg/mfg/variants.h
+fg/mfg/*.obj
+fg/mfg/*.lib
+fg/mfg/*.exp
+fg/dlssg/*.obj
+fg/dlssg/*.lib
+fg/dlssg/*.exp
